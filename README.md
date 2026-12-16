@@ -21,3 +21,11 @@ npm run lint
 npm test
 npm run build
 ```
+
+Tarayıcı testleri (ilk seferde `npx playwright install chromium webkit`):
+
+```bash
+npm run test:e2e
+```
+
+Testler sahte API kullanır. Çalışan gerçek backend'e karşı denemek için `E2E_REAL_API=1` ekle.

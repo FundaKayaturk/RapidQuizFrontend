@@ -4,3 +4,5 @@ coverage
 .idea
 package-lock.json
 src/api/schema.d.ts
+playwright-report
+test-results

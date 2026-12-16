@@ -5,7 +5,14 @@ import { globalIgnores } from 'eslint/config'
 
 export default defineConfigWithVueTs(
   { name: 'app/files-to-lint', files: ['**/*.{vue,ts}'] },
-  globalIgnores(['dist/**', 'coverage/**', '.venv/**', 'src/api/schema.d.ts']),
+  globalIgnores([
+    'dist/**',
+    'coverage/**',
+    'playwright-report/**',
+    'test-results/**',
+    '.venv/**',
+    'src/api/schema.d.ts',
+  ]),
   ...pluginVue.configs['flat/essential'],
   vueTsConfigs.recommended,
   { rules: { 'vue/no-v-html': 'error' } },

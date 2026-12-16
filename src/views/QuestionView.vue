@@ -1,8 +1,10 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, useTemplateRef, watch } from 'vue'
+import { X } from '@lucide/vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, useTemplateRef, watch } from 'vue'
 import { onBeforeRouteLeave, useRouter } from 'vue-router'
 
 import ErrorPanel from '@/components/ErrorPanel.vue'
+import ExitDialog from '@/components/ExitDialog.vue'
 import OptionButton, { type OptionState } from '@/components/OptionButton.vue'
 import TimerRing from '@/components/TimerRing.vue'
 import { useCountdown } from '@/composables/useCountdown'
@@ -10,13 +12,17 @@ import { useQuizStore } from '@/stores/quiz'
 import { formatNumber } from '@/utils/format'
 
 const FEEDBACK_MS = 800
+/** Çıkış animasyonu geri bildirimin sonuna sığar; oyuncunun 5 saniyesinden çalmaz. */
+const LEAVE_MS = 150
 const LETTERS = ['A', 'B', 'C', 'D']
 
 const quiz = useQuizStore()
 const router = useRouter()
 const heading = useTemplateRef('heading')
+const exitDialog = useTemplateRef('exitDialog')
+const isLeaving = ref(false)
 const timer = useCountdown(() => void quiz.submitAnswer(null))
-let feedbackTimeout = 0
+let feedbackTimeouts: number[] = []
 
 const question = computed(() => quiz.currentQuestion)
 const result = computed(() => quiz.lastResult)
@@ -45,14 +51,15 @@ onMounted(async () => {
 
 onUnmounted(() => {
   window.removeEventListener('keydown', onKeydown)
-  clearTimeout(feedbackTimeout)
+  feedbackTimeouts.forEach(clearTimeout)
 })
 
 // Geri sayım, soru ekrana çizildikten sonra sunucunun bildirdiği kalan süreden başlar.
 watch(question, async (next) => {
   if (!next) return
+  isLeaving.value = false
   await nextTick()
-  heading.value?.focus({ preventScroll: true })
+  if (!exitDialog.value?.isOpen) heading.value?.focus({ preventScroll: true })
   timer.start(next.remaining_ms)
 })
 
@@ -60,15 +67,18 @@ watch(
   () => quiz.status,
   (status) => {
     if (status === 'feedback') {
-      feedbackTimeout = window.setTimeout(() => void quiz.advance(), FEEDBACK_MS)
+      feedbackTimeouts = [
+        window.setTimeout(() => (isLeaving.value = true), FEEDBACK_MS - LEAVE_MS),
+        window.setTimeout(() => void quiz.advance(), FEEDBACK_MS),
+      ]
     }
     if (status === 'finished') showResult()
   },
 )
 
-onBeforeRouteLeave((to) => {
+onBeforeRouteLeave(async (to) => {
   if (to.name === 'result' || quiz.isSessionLost) return
-  if (!window.confirm('Oyundan çıkmak istiyor musun? Bu turun puanı kaydedilmez.')) return false
+  if (!(await exitDialog.value?.ask())) return false
   quiz.reset()
 })
 
@@ -82,7 +92,8 @@ function answer(optionId: number) {
 }
 
 function onKeydown(event: KeyboardEvent) {
-  if (event.repeat || event.ctrlKey || event.metaKey || event.altKey || isLocked.value) return
+  if (event.repeat || event.ctrlKey || event.metaKey || event.altKey) return
+  if (isLocked.value || exitDialog.value?.isOpen) return
   const key = event.key.toUpperCase()
   const index = LETTERS.includes(key) ? LETTERS.indexOf(key) : Number(event.key) - 1
   const option = question.value?.options[index]
@@ -111,11 +122,19 @@ async function recover() {
 <template>
   <main class="page game">
     <div v-if="question" class="top">
+      <RouterLink class="exit" :to="{ name: 'home' }" aria-label="Oyundan çık">
+        <X :size="24" aria-hidden="true" />
+      </RouterLink>
       <span class="progress-text">
         <span class="sr-only">Soru</span> {{ question.index + 1 }}/{{ question.total }}
       </span>
       <progress :value="question.index + 1" :max="question.total" aria-hidden="true"></progress>
-      <span class="score"><span class="sr-only">Puan</span> {{ formatNumber(quiz.score) }}</span>
+      <span :key="quiz.score" class="score" :class="{ bump: quiz.score > 0 }">
+        <span class="sr-only">Puan</span> {{ formatNumber(quiz.score) }}
+        <span v-if="feedback?.points" class="flying-points" aria-hidden="true">
+          +{{ feedback.points }}
+        </span>
+      </span>
     </div>
 
     <ErrorPanel
@@ -132,23 +151,26 @@ async function recover() {
         </p>
       </div>
 
-      <h1 ref="heading" tabindex="-1">{{ question.question.text }}</h1>
+      <div :key="question.index" class="question" :class="{ leaving: isLeaving }">
+        <h1 ref="heading" tabindex="-1">{{ question.question.text }}</h1>
 
-      <div class="options">
-        <OptionButton
-          v-for="(option, index) in question.options"
-          :key="option.id"
-          :letter="LETTERS[index] ?? ''"
-          :text="option.text"
-          :state="optionState(option.id)"
-          :locked="isLocked"
-          @select="answer(option.id)"
-        />
+        <div class="options">
+          <OptionButton
+            v-for="(option, index) in question.options"
+            :key="option.id"
+            :letter="LETTERS[index] ?? ''"
+            :text="option.text"
+            :state="optionState(option.id)"
+            :locked="isLocked"
+            @select="answer(option.id)"
+          />
+        </div>
       </div>
     </template>
     <p v-else class="loading" role="status">Soru geliyor...</p>
 
     <p class="sr-only" aria-live="assertive">{{ announcement }}</p>
+    <ExitDialog ref="exitDialog" />
   </main>
 </template>
 
@@ -194,12 +216,52 @@ progress::-moz-progress-bar {
   background: var(--color-primary);
 }
 
+/* 48 px dokunma alanı, ama ikon sayfa kenarına hizalı kalır */
+.exit {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  margin: 0 -12px;
+  border-radius: 50%;
+  color: var(--color-text-muted);
+}
+
+.exit:hover {
+  color: var(--color-text);
+}
+
 .score {
+  position: relative;
   min-width: 64px;
   padding: 4px 12px;
   border-radius: 999px;
   background: var(--color-sun);
   text-align: center;
+}
+
+.bump {
+  animation: bump 300ms ease-out;
+}
+
+.flying-points {
+  position: absolute;
+  top: 100%;
+  right: 0;
+  width: 100%;
+  opacity: 0;
+  animation: fly 650ms ease-out;
+}
+
+.question {
+  display: grid;
+  gap: var(--space-2);
+  animation: enter 200ms ease-out;
+}
+
+.leaving {
+  animation: leave 150ms ease-in forwards;
 }
 
 .status {
@@ -249,6 +311,37 @@ h1 {
   text-align: center;
 }
 
+@keyframes bump {
+  50% {
+    transform: scale(1.15);
+  }
+}
+
+@keyframes fly {
+  from {
+    opacity: 1;
+    transform: translateY(28px);
+  }
+  70% {
+    opacity: 1;
+  }
+}
+
+/* Yeni soru ilk kareden itibaren okunur: yalnızca hafif saydam ve kısa bir kayma. */
+@keyframes enter {
+  from {
+    opacity: 0.5;
+    transform: translateX(24px);
+  }
+}
+
+@keyframes leave {
+  to {
+    opacity: 0;
+    transform: translateX(-24px);
+  }
+}
+
 @keyframes rise {
   from {
     opacity: 0;
@@ -266,6 +359,10 @@ h1 {
   .status {
     --ring-size: 68px;
     padding-bottom: 38px;
+  }
+
+  .question {
+    gap: var(--space-1);
   }
 
   h1 {

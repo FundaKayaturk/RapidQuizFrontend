@@ -4,7 +4,9 @@ import { useRouter } from 'vue-router'
 
 import { ApiError } from '@/api/client'
 import ErrorPanel from '@/components/ErrorPanel.vue'
+import { useCountUp } from '@/composables/useCountUp'
 import { useQuizStore } from '@/stores/quiz'
+import { celebrate } from '@/utils/confetti'
 import { formatNumber, formatSeconds } from '@/utils/format'
 
 const quiz = useQuizStore()
@@ -13,6 +15,7 @@ const input = useTemplateRef('input')
 const name = ref('')
 const nameError = ref('')
 const isSaving = ref(false)
+const { value: shownScore, countTo } = useCountUp()
 
 const leaderboard = computed(() => ({
   name: 'leaderboard',
@@ -37,6 +40,7 @@ async function showWhenReady() {
     await router.replace({ name: 'question', params: { category: quiz.category?.slug } })
     return
   }
+  countTo(quiz.summary?.score ?? 0)
   await nextTick()
   input.value?.focus()
 }
@@ -53,6 +57,7 @@ async function save() {
   nameError.value = ''
   try {
     await quiz.submitScore(name.value)
+    if (quiz.submitted?.in_top_10) void celebrate()
     await router.push(leaderboard.value)
   } catch (cause) {
     if (!(cause instanceof ApiError)) throw cause
@@ -78,7 +83,8 @@ async function save() {
       <section class="summary">
         <p class="category">{{ quiz.category?.name }}</p>
         <h1>{{ title }}</h1>
-        <p class="score">{{ formatNumber(quiz.summary.score) }}<span> puan</span></p>
+        <p class="score" aria-hidden="true">{{ formatNumber(shownScore) }}<span> puan</span></p>
+        <p class="sr-only">{{ formatNumber(quiz.summary.score) }} puan</p>
         <dl>
           <div>
             <dt>Doğru cevap</dt>
@@ -144,6 +150,7 @@ h1 {
   font-family: var(--font-heading);
   font-size: 72px;
   font-weight: 800;
+  font-variant-numeric: tabular-nums;
   line-height: 1;
 }
 

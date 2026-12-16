@@ -145,13 +145,32 @@ it('son sorudan sonra sonucu gösterir ve ismi kaydeder', async () => {
 
 it('oyundan çıkarken onay ister', async () => {
   await openQuestion()
-  const confirm = vi.fn(() => false)
-  vi.stubGlobal('confirm', confirm)
-  await router.push('/')
-  expect(router.currentRoute.value.name).toBe('question')
+  const dialog = () => wrapper.find('dialog')
+  const [stay, exit] = dialog().findAll('button')
 
-  confirm.mockReturnValue(true)
-  await router.push('/')
+  let navigation = router.push('/')
+  await settle()
+  expect(dialog().attributes('open')).toBeDefined()
+  window.dispatchEvent(new KeyboardEvent('keydown', { key: 'a' }))
+  await stay!.trigger('click')
+  await navigation
+  expect(router.currentRoute.value.name).toBe('question')
+  expect(sent).toEqual([])
+
+  navigation = router.push('/')
+  await settle()
+  await exit!.trigger('click')
+  await navigation
   expect(router.currentRoute.value.name).toBe('home')
   expect(useQuizStore().hasSession).toBe(false)
+})
+
+it('çıkış penceresi açıkken süre işler ve oyun ilerler', async () => {
+  await openQuestion()
+  void router.push('/')
+  await settle()
+  await pass(5100)
+  expect(sent).toEqual([{ index: 0, option_id: null }])
+  await pass(900)
+  expect(wrapper.find('h1').text()).toBe('Soru 1?')
 })
